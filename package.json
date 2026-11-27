@@ -3,7 +3,18 @@
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
-  "scripts": {},
+  "scripts": {
+    "test": "playwright test",
+    "test:marketing": "playwright test --project='marketing-*'",
+    "test:studio": "playwright test --project=studio",
+    "test:smoke": "playwright test --grep @smoke",
+    "test:ui": "playwright test --ui",
+    "report": "playwright show-report --port 9400",
+    "test:registratie": "OPT_IN=1 playwright test --grep @submit --project=marketing-it --workers=1",
+    "test:taal": "OPT_IN=1 playwright test tests/marketing/taal.spec.ts --project='marketing-*' --workers=1",
+    "test:deadlinks": "playwright test tests/marketing/deadlinks.spec.ts --project='marketing-*'",
+    "typecheck": "tsc"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",
@@ -11,6 +22,7 @@
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.11",
-    "dotenv": "^18.0.10"
+    "dotenv": "^18.0.10",
+    "typescript": "^5.9.3"
   }
 }
