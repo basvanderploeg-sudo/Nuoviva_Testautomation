@@ -5,7 +5,7 @@
 // ongeldige waarden, maximale lengte, diakrieten, code als invoer, openingstijden.
 //
 // Deze tests versturen NOOIT echt: elk verzoek naar /api/signup wordt
-// onderschept, afgebroken en geteld in `verzonden`.
+// onderschept, afgebroken en bijgehouden in `verzonden` (de URL's).
 // (Echt versturen gebeurt alleen in registratie-verzenden.spec.ts.)
 // ═════════════════════════════════════════════════════════════════════════════
 import { test, expect } from '../../fixtures';
@@ -13,6 +13,7 @@ import {
   VERPLICHT_REGISTRATIE, GELDIG_MINIMAAL, ONGELDIGE_EMAILS, CODE_INVOER, DIAKRIETEN, tekstVanLengte,
 } from '../../utils/testdata';
 import { DAGEN } from '../../pages/marketing/RegistratiePagina';
+import { env } from '../../utils/env';
 
 test.describe('Registratieformulier: validatie', () => {
   let verzonden: string[] = [];
@@ -21,7 +22,7 @@ test.describe('Registratieformulier: validatie', () => {
   test.beforeEach(async ({ page, registratiePagina }) => {
     verzonden = [];
     await page.route('**/api/signup**', (route) => {
-      verzonden.push(route.request().method());
+      verzonden.push(route.request().url());
       return route.abort();
     });
     await registratiePagina.goto();
@@ -78,6 +79,23 @@ test.describe('Registratieformulier: validatie', () => {
   test('geldig minimaal formulier is volgens de browser in orde', async ({ registratiePagina }) => {
     await registratiePagina.vulIn(GELDIG_MINIMAAL);
     expect(await registratiePagina.ongeldigeVelden()).toEqual([]);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // TEST: Formulier verstuurt naar de test-studio (niet naar productie)
+  // Wat:      Vul een geldig formulier in en klik op versturen (het verzoek
+  //           wordt onderschept en afgebroken, er komt dus niets aan).
+  // Verwacht: Het verzoek gaat naar de studio van deze omgeving (STUDIO_URL,
+  //           standaard studio-test.nuoviva.it). Ook het terugvaladres in de
+  //           pagina (voor als JavaScript uit staat) wijst daarheen.
+  // ───────────────────────────────────────────────────────────────────────────
+  test('formulier verstuurt naar de test-studio', async ({ registratiePagina }) => {
+    const studio = new URL(env.studioUrl).origin;
+    await registratiePagina.vulIn(GELDIG_MINIMAAL);
+    await registratiePagina.verzendKnop.click();
+    await expect.poll(() => verzonden.length, 'er is een verzoek verstuurd').toBe(1);
+    expect(new URL(verzonden[0]).origin, 'verzoek gaat naar').toBe(studio);
+    expect(new URL(await registratiePagina.actionUrl()).origin, 'terugvaladres (zonder JavaScript)').toBe(studio);
   });
 
   // ═══════════════════════════════════════════════════════════════════════════

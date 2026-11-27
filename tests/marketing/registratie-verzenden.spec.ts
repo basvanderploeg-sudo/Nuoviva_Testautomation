@@ -3,13 +3,17 @@
 // Verstuurt een echte registratie; er worden 3 voorbeelden gegenereerd.
 // Draait NIET mee in normale runs (tag @submit), alleen via:
 //     npm run test:registratie
-// Veiligheid: weigert te versturen naar productie, tenzij ALLOW_PROD_SUBMIT=1 in .env.
+// Veiligheid: een verzoek naar de productie-studio wordt afgebroken en de test
+// faalt, tenzij ALLOW_PROD_SUBMIT=1 in .env.
 // ═════════════════════════════════════════════════════════════════════════════
 import { test, expect } from '../../fixtures';
 import { env } from '../../utils/env';
 
 // Het formulier weigert inzendingen die sneller dan een mens zijn (bescherming tegen bots).
 const MINIMALE_INVULTIJD_MS = 10_000;
+
+/** Alles zonder "test" in de hostnaam (bijv. studio.nuoviva.it) geldt als productie. */
+const isProductie = (url: string) => !new URL(url).hostname.includes('test');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TEST: Correct formulier met maximale waarden versturen
@@ -22,16 +26,13 @@ const MINIMALE_INVULTIJD_MS = 10_000;
 // ─────────────────────────────────────────────────────────────────────────────
 test('correct formulier met maximale waarden wordt verstuurd', { tag: '@submit' }, async ({ page, registratiePagina }) => {
   test.setTimeout(120_000);
+
+  // Stap 1 – Veiligheid: een verzoek naar productie wordt altijd afgebroken (vangnet),
+  // tenzij ALLOW_PROD_SUBMIT=1. Zo komt er nooit per ongeluk een aanvraag in de live studio.
+  await page.route('**/api/signup**', (route) =>
+    isProductie(route.request().url()) && !env.allowProdSubmit ? route.abort() : route.continue());
   await registratiePagina.goto();
   const geopend = Date.now();
-
-  // Stap 1 – Veiligheid: niet per ongeluk naar productie sturen vanaf de testomgeving.
-  const doel = new URL(await registratiePagina.actionUrl());
-  const naarProductie = !doel.hostname.includes('test');
-  expect(
-    !naarProductie || env.allowProdSubmit,
-    `Formulier verstuurt naar ${doel.origin} (productie). Zet ALLOW_PROD_SUBMIT=1 in .env als dat de bedoeling is.`,
-  ).toBe(true);
 
   // Stap 2 – Alles invullen.
   const bedrijfsnaam = `PW-TEST ${new Date().toISOString().slice(0, 16)}`;
@@ -52,12 +53,17 @@ test('correct formulier met maximale waarden wordt verstuurd', { tag: '@submit' 
   const nogWachten = MINIMALE_INVULTIJD_MS - (Date.now() - geopend);
   if (nogWachten > 0) await page.waitForTimeout(nogWachten);
 
-  // Stap 5 – Versturen en het antwoord van de server controleren.
-  const [antwoord] = await Promise.all([
-    page.waitForResponse((r) => r.url().startsWith(doel.origin) && r.request().method() === 'POST'),
+  // Stap 5 – Versturen: eerst controleren waar het verzoek heen gaat, dan het antwoord.
+  const [verzoek] = await Promise.all([
+    page.waitForRequest((r) => r.url().includes('/api/signup') && r.method() === 'POST'),
     registratiePagina.verzendKnop.click(),
   ]);
-  expect(antwoord.status(), `antwoord van ${antwoord.url()}`).toBeLessThan(400);
+  expect(
+    !isProductie(verzoek.url()) || env.allowProdSubmit,
+    `Formulier verstuurt naar ${new URL(verzoek.url()).origin} (productie) en is tegengehouden. Zet ALLOW_PROD_SUBMIT=1 in .env als dat de bedoeling is.`,
+  ).toBe(true);
+  const antwoord = await verzoek.response();
+  expect(antwoord?.status(), `antwoord van ${verzoek.url()}`).toBeLessThan(400);
 
   // Stap 6 – Resultaatpagina vastleggen in het rapport en controleren op foutmeldingen.
   await page.waitForLoadState('load');
