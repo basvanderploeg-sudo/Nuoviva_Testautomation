@@ -10,11 +10,13 @@ const TEKST_ELEMENTEN = 'h1, h2, h3, h4, h5, h6, p, li, summary, label, button, 
  * - zonder de opties van keuzelijsten
  * - tekst in verschillende blokelementen als losse blokken
  * - elk blok maar één keer
+ * - optioneel zonder de delen van de pagina die bij `overslaan` (CSS-selector) horen
  */
-export async function tekstBlokken(page: Page): Promise<string[]> {
-  const perElement = await page.$$eval(TEKST_ELEMENTEN, (els) =>
+export async function tekstBlokken(page: Page, { overslaan }: { overslaan?: string } = {}): Promise<string[]> {
+  const perElement = await page.$$eval(TEKST_ELEMENTEN, (els, overslaan) =>
     els
       .filter((el) => (el as HTMLElement).offsetParent !== null || el.closest('details'))
+      .filter((el) => !overslaan || !el.closest(overslaan))
       // Alleen "eigen" tekst: blokken die geen ander blok bevatten, om dubbelingen te voorkomen.
       .filter((el) => !el.querySelector('p, li, h1, h2, h3, h4, h5, h6'))
       .map((el) => {
@@ -34,6 +36,7 @@ export async function tekstBlokken(page: Page): Promise<string[]> {
         delen.push(huidig);
         return delen.map((d) => d.replace(/\s+/g, ' ').trim()).filter((d) => /[\p{L}\p{N}]/u.test(d));
       }),
+    overslaan,
   );
   return [...new Set(perElement.flat().filter((t) => t.length > 1))];
 }

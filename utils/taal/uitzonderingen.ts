@@ -28,3 +28,16 @@ export const NEGEER_REGELS = [
   'PUNCTUATION_PARAGRAPH_END', // koppen en knoppen eindigen zonder punt
   'OXFORD_SPELLING_Z_NOT_S',   // -ise is correct Brits Engels
 ];
+
+// ─── Bewust onvertaald (test "geen onvertaalde blokken") ─────────────────────
+// De gerechten op de menukaart van de voorbeeldsites blijven bewust Italiaans.
+
+/** Delen van de pagina die niet op taal gecontroleerd worden (CSS-selector). */
+export const ONVERTAALD_OVERSLAAN = [
+  'li[data-diets]', // gerechten op de menukaart (naam, omschrijving, dieet)
+].join(', ');
+
+/** Losse tekstblokken die bewust Italiaans zijn (begin van de tekst). */
+export const ONVERTAALD_TEKSTEN = [
+  'Tordelli lucchesi al ragù', // gerechten in de introtekst op de homepage van de voorbeeldsite
+];

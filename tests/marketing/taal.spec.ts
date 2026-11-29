@@ -11,7 +11,9 @@ import { LANGUAGETOOL_CODE, tekstPaginas, type Taal } from '../../utils/paden';
 import { tekstBlokken } from '../../utils/taal/tekstblokken';
 import { afwijkendeTaal } from '../../utils/taal/taaldetectie';
 import { controleerTekst, zonderItaliaanseWoorden, type TaalFout } from '../../utils/taal/languagetool';
-import { NEGEER_CONTEXT, NEGEER_REGELS, NEGEER_WOORDEN } from '../../utils/taal/uitzonderingen';
+import {
+  NEGEER_CONTEXT, NEGEER_REGELS, NEGEER_WOORDEN, ONVERTAALD_OVERSLAAN, ONVERTAALD_TEKSTEN,
+} from '../../utils/taal/uitzonderingen';
 
 test.describe('Teksten', () => {
   // ───────────────────────────────────────────────────────────────────────────
@@ -19,6 +21,8 @@ test.describe('Teksten', () => {
   // Wat:      Lees alle tekstblokken van elke pagina en herken de taal ervan.
   // Verwacht: <html lang> klopt, en er staat geen blok van 8+ woorden in een
   //           andere taal (bijv. Italiaanse zin op de Engelse pagina).
+  //           Bewust Italiaans (menugerechten) wordt overgeslagen, zie
+  //           ONVERTAALD_* in utils/taal/uitzonderingen.ts.
   // ───────────────────────────────────────────────────────────────────────────
   test('pagina\'s zijn in de juiste taal (geen onvertaalde blokken)', async ({ page, lang }) => {
     test.setTimeout(3 * 60_000);
@@ -26,7 +30,8 @@ test.describe('Teksten', () => {
     for (const pad of tekstPaginas(lang)) {
       await page.goto(pad);
       await expect(page.locator('html'), pad).toHaveAttribute('lang', lang);
-      for (const blok of await tekstBlokken(page)) {
+      for (const blok of await tekstBlokken(page, { overslaan: ONVERTAALD_OVERSLAAN })) {
+        if (ONVERTAALD_TEKSTEN.some((t) => blok.startsWith(t))) continue;
         const andere = afwijkendeTaal(blok, lang as Taal);
         if (andere) afwijkend.push(`${pad} [${andere}] ${blok.slice(0, 120)}`);
       }
