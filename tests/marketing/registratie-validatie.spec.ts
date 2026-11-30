@@ -12,8 +12,11 @@ import { test, expect } from '../../fixtures';
 import {
   VERPLICHT_REGISTRATIE, GELDIG_MINIMAAL, ONGELDIGE_EMAILS, CODE_INVOER, DIAKRIETEN, tekstVanLengte,
 } from '../../utils/testdata';
-import { DAGEN } from '../../pages/marketing/RegistratiePagina';
+import { DAGEN, SPAMVAL } from '../../pages/marketing/RegistratiePagina';
 import { env } from '../../utils/env';
+import { type Taal } from '../../utils/paden';
+import { REGISTRATIE_MELDINGEN } from '../../utils/meldingen';
+import { mockFormulierVerzoek, type MockAntwoord } from '../../utils/formulier';
 
 test.describe('Registratieformulier: validatie', () => {
   let verzonden: string[] = [];
@@ -296,6 +299,150 @@ test.describe('Registratieformulier: validatie', () => {
     for (const vinkje of await registratiePagina.taalVinkjes.all()) {
       await vinkje.check();
       await expect(vinkje).toBeChecked();
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // NA VERZENDEN: REACTIE OP SERVERANTWOORDEN (gemockt)
+  // De site stuurt het formulier met fetch naar de studio. Hier bepaalt de test zelf
+  // het antwoord; er gaat niets echt naar de studio. Een wachttijd na het openen
+  // (botbescherming) is niet nodig: die controle doet alleen de server.
+  // ═══════════════════════════════════════════════════════════════════════════
+  test.describe('na verzenden', () => {
+    const STUDIO_SIGNUP = '**/api/signup**';
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // TEST: Gelukt (200)
+    // Wat:      Vul het formulier correct in en verstuur; de server antwoordt 200 {ok: true}.
+    // Verwacht: Het bevestigingsblok in de paginataal ("Check your e-mail…"), geen
+    //           ruwe JSON op de pagina.
+    // ─────────────────────────────────────────────────────────────────────────
+    test('antwoord 200 toont een bevestiging in de paginataal', async ({ page, registratiePagina, lang }) => {
+      const teksten = REGISTRATIE_MELDINGEN[lang as Taal];
+      const verzoeken = await mockFormulierVerzoek(page, STUDIO_SIGNUP, { status: 200, body: { ok: true } });
+      await registratiePagina.vulIn(GELDIG_MINIMAAL);
+      await registratiePagina.verzendKnop.click();
+
+      await expect(registratiePagina.melding).toContainText(teksten.verzondenTitel);
+      await expect(registratiePagina.melding).toContainText(teksten.verzonden);
+      await expect(page.locator('body')).not.toContainText(/"ok"\s*:/);
+      expect(verzoeken).toHaveLength(1);
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // TEST (5×): Foutantwoorden en netwerkfout
+    // Wat:      Verstuur een correct formulier; de server antwoordt 400, 422, 429 of
+    //           500, of de verbinding valt weg (abort).
+    // Verwacht: Een begrijpelijke foutmelding in de paginataal, de ingevulde velden
+    //           staan er nog en de verzendknop is weer bruikbaar.
+    // ─────────────────────────────────────────────────────────────────────────
+    const FOUTEN: { naam: string; antwoord: MockAntwoord; melding: 'failed' | 'invalid' | 'limited' }[] = [
+      { naam: '400', antwoord: { status: 400, body: { ok: false } }, melding: 'failed' },
+      { naam: '422', antwoord: { status: 422, body: { ok: false, fields: ['email'] } }, melding: 'invalid' },
+      { naam: '429', antwoord: { status: 429, body: { ok: false } }, melding: 'limited' },
+      { naam: '500', antwoord: { status: 500, body: { ok: false } }, melding: 'failed' },
+      { naam: 'netwerkfout', antwoord: 'netwerkfout', melding: 'failed' },
+    ];
+    for (const { naam, antwoord, melding } of FOUTEN) {
+      test(`${naam} geeft een foutmelding en behoudt de ingevulde velden`, async ({ page, registratiePagina, lang }) => {
+        await mockFormulierVerzoek(page, STUDIO_SIGNUP, antwoord);
+        await registratiePagina.vulIn(GELDIG_MINIMAAL);
+        await registratiePagina.verzendKnop.click();
+
+        await expect(registratiePagina.melding).toHaveText(REGISTRATIE_MELDINGEN[lang as Taal][melding]);
+        for (const [veld, waarde] of Object.entries(GELDIG_MINIMAAL)) {
+          await expect(registratiePagina.veld(veld), `${veld} is behouden`).toHaveValue(waarde);
+        }
+        await expect(registratiePagina.verzendKnop).toBeEnabled();
+      });
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // TEST: Dubbelklik op verzenden
+    // Wat:      Dubbelklik op de verzendknop terwijl het antwoord nog niet binnen is.
+    // Verwacht: Precies 1 verzoek, en de knop is uitgeschakeld (toont "Sending…")
+    //           zolang er op een antwoord wordt gewacht.
+    // ─────────────────────────────────────────────────────────────────────────
+    test('dubbelklik op verzenden stuurt precies één verzoek', async ({ page, registratiePagina }) => {
+      let antwoordNu!: () => void;
+      const traag = new Promise<void>((klaar) => { antwoordNu = klaar; });
+      const verzoeken = await mockFormulierVerzoek(page, STUDIO_SIGNUP, { status: 200, body: { ok: true } }, traag);
+      await registratiePagina.vulIn(GELDIG_MINIMAAL);
+
+      try {
+        await registratiePagina.verzendKnop.dblclick();
+        await expect(registratiePagina.verzendKnop).toBeDisabled();
+      } finally {
+        antwoordNu(); // altijd loslaten, ook als een controle hierboven faalt
+      }
+
+      await expect(registratiePagina.melding).toBeVisible();
+      expect(verzoeken).toHaveLength(1);
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // TOEGANKELIJKHEID EN SPAMVAL
+  // ═══════════════════════════════════════════════════════════════════════════
+  test.describe('toegankelijkheid en spamval', () => {
+    // ─────────────────────────────────────────────────────────────────────────
+    // TEST: Elk veld heeft een naam
+    // Wat:      Loop langs alle zichtbare input-, select- en textarea-velden.
+    // Verwacht: Elk veld heeft een niet-lege toegankelijke naam (label of aria-label).
+    // ─────────────────────────────────────────────────────────────────────────
+    test('elk zichtbaar veld heeft een toegankelijke naam', async ({ registratiePagina }) => {
+      const velden = await registratiePagina.velden.all();
+      expect(velden.length).toBeGreaterThan(40);
+      for (const [i, veld] of velden.entries()) {
+        await expect(veld, `veld ${i + 1}: ${await veld.getAttribute('name')}`).toHaveAccessibleName(/\S/);
+      }
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // TEST: Spamval "website"
+    // Wat:      Bekijk het verborgen veld "website" na het laden en tab met het
+    //           toetsenbord van de bovenkant van de pagina tot aan de verzendknop.
+    // Verwacht: Het veld staat buiten beeld, is leeg, en de focus landt er nooit op
+    //           (wel op de echte velden eromheen).
+    // ─────────────────────────────────────────────────────────────────────────
+    test('spamval "website" is onzichtbaar, leeg en niet met Tab te bereiken', async ({ registratiePagina }) => {
+      await expect(registratiePagina.spamval).not.toBeInViewport();
+      await expect(registratiePagina.spamval).toHaveValue('');
+
+      const bezocht = await registratiePagina.tabNaarVerzendKnop();
+      expect(bezocht, 'Tab bereikt de echte velden').toEqual(expect.arrayContaining(['business', 'industry', 'name', 'email']));
+      expect(bezocht, 'Tab landt op de spamval').not.toContain(SPAMVAL);
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // TEST: Enter in een onvolledig formulier
+    // Wat:      Vul alleen "business" in en druk op Enter in dat veld.
+    // Verwacht: Enter probeert te versturen (de browser valideert en zet de focus op het
+    //           eerstvolgende ongeldige veld, "industry"), maar er gaat niets naar de server.
+    // ─────────────────────────────────────────────────────────────────────────
+    test('Enter in een onvolledig formulier verstuurt niets', async ({ registratiePagina }) => {
+      await registratiePagina.vulIn({ business: GELDIG_MINIMAAL.business });
+      await registratiePagina.veld('business').press('Enter');
+      await expect(registratiePagina.veld('industry')).toBeFocused();
+      expect(verzonden).toEqual([]);
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // TEST (2×): Focus na mislukte validatie
+    // Wat:      Verstuur een leeg formulier, en een formulier waarin alleen "city" ontbreekt.
+    // Verwacht: De focus staat op het eerste ongeldige veld ("business" resp. "city").
+    // ─────────────────────────────────────────────────────────────────────────
+    for (const [omschrijving, ingevuld, eersteOngeldig] of [
+      ['leeg formulier', {}, 'business'],
+      ['zonder "city"', (({ city, ...rest }) => rest)(GELDIG_MINIMAAL), 'city'],
+    ] as const) {
+      test(`na mislukte validatie (${omschrijving}) staat de focus op "${eersteOngeldig}"`, async ({ registratiePagina }) => {
+        await registratiePagina.vulIn(ingevuld);
+        await registratiePagina.verzendKnop.click();
+        await expect(registratiePagina.veld(eersteOngeldig)).toBeFocused();
+        await expect(registratiePagina.veld(eersteOngeldig)).toHaveAttribute('aria-invalid', 'true');
+        expect(verzonden).toEqual([]);
+      });
     }
   });
 });

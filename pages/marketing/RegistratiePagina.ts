@@ -1,6 +1,6 @@
 // pages/marketing/RegistratiePagina.ts
 // Het formulier "Get 3 free proposals" (/registrati/, /en/sign-up/, /de/anmelden/).
-import { type Page, type Locator } from '@playwright/test';
+import { type Page, type Locator, expect } from '@playwright/test';
 import { BasisPagina } from '../BasisPagina';
 import { paden } from '../../utils/paden';
 import { ongeldigeVelden } from '../../utils/formulier';
@@ -22,6 +22,15 @@ export class RegistratiePagina extends BasisPagina {
   readonly brancheAnders: Locator;
   readonly brancheOpties: Locator;
   readonly taalVinkjes: Locator;
+  /** Alle zichtbare invulvelden (input, select, textarea) van het formulier, zonder de spamval. */
+  readonly velden: Locator;
+  /** De verborgen spamval ("website"). */
+  readonly spamval: Locator;
+  /**
+   * Statusmelding: de foutmelding boven de knop, of na gelukt versturen het bevestigingsblok
+   * (dat het formulier vervangt).
+   */
+  readonly melding: Locator;
 
   constructor(page: Page, lang: string) {
     super(page, lang);
@@ -32,10 +41,20 @@ export class RegistratiePagina extends BasisPagina {
     this.brancheAnders = this.veld('industry_other');
     this.brancheOpties = this.branche.locator('option');
     this.taalVinkjes = this.formulier.locator('input[type="checkbox"][name="languages"]');
+    // De spamval valt buiten beeld en is bewust verborgen voor hulptechnologie (aria-hidden), dus telt niet mee.
+    this.velden = this.formulier
+      .locator(`input:not([type="hidden"]):not([name="${SPAMVAL}"]), select, textarea`)
+      .filter({ visible: true });
+    this.spamval = this.veld(SPAMVAL);
+    this.melding = page.getByRole('status');
   }
 
+  /** Opent het formulier en wacht tot React het "overgenomen" heeft (hydratie). */
   async goto() {
     await this.page.goto(paden.registratie(this.lang));
+    // Het verborgen veld `started` krijgt pas na hydratie een waarde (useEffect, samen met de
+    // action van het formulier). Eerder klikken geeft een gewone browser-POST in plaats van fetch.
+    await expect(this.veld('started')).not.toHaveValue('');
   }
 
   /** Veld op basis van het name-attribuut, bijv. 'business' of 'email'. */
@@ -53,6 +72,20 @@ export class RegistratiePagina extends BasisPagina {
       if (naam === 'industry') await this.branche.selectOption(waarde);
       else await this.veld(naam).fill(waarde);
     }
+  }
+
+  /**
+   * Drukt vanaf de bovenkant van de pagina steeds op Tab tot de verzendknop focus heeft
+   * en geeft de namen van alle velden terug waar de focus onderweg op landde.
+   */
+  async tabNaarVerzendKnop(max = 300): Promise<string[]> {
+    const bezocht: string[] = [];
+    for (let i = 0; i < max; i++) {
+      await this.page.keyboard.press('Tab');
+      bezocht.push(await this.focusNaam());
+      if (await this.verzendKnop.evaluate((el) => el === document.activeElement)) return bezocht;
+    }
+    throw new Error(`Verzendknop niet bereikt met Tab na ${max} keer; bezocht: ${bezocht.join(', ')}`);
   }
 
   /** Vult maandag in en kopieert die tijden met de knop naar alle andere dagen. */

@@ -1,5 +1,5 @@
 // pages/marketing/HomePage.ts
-import { type Page, type Locator } from '@playwright/test';
+import { type Page, type Locator, expect } from '@playwright/test';
 import { BasisPagina } from '../BasisPagina';
 import { paden } from '../../utils/paden';
 import { ongeldigeVelden } from '../../utils/formulier';
@@ -23,6 +23,12 @@ export class HomePage extends BasisPagina {
   readonly privacyLinks: Locator;
   readonly contactFormulier: Locator;
   readonly contactVerzendKnop: Locator;
+  /** Alle zichtbare invulvelden van het contactformulier (zonder verborgen velden en spamval). */
+  readonly contactVelden: Locator;
+  /** Statusmelding in het contactformulier ("Thank you!…" of de foutmelding). */
+  readonly contactMelding: Locator;
+  /** Hamburgerknop van het hoofdmenu, als de site die heeft. */
+  readonly hamburger: Locator;
 
   constructor(page: Page, lang: string) {
     super(page, lang);
@@ -37,10 +43,20 @@ export class HomePage extends BasisPagina {
     this.privacyLinks = page.locator('a[href*="privacy"]');
     this.contactFormulier = page.locator('form[action*="contatto"]');
     this.contactVerzendKnop = this.contactFormulier.locator('button[type="submit"]');
+    // De spamval ("website") valt buiten beeld en is aria-hidden, dus telt niet mee.
+    this.contactVelden = this.contactFormulier
+      .locator('input:not([type="hidden"]):not([name="website"]), select, textarea')
+      .filter({ visible: true });
+    this.contactMelding = this.contactFormulier.getByRole('status');
+    this.hamburger = page.locator('header button[aria-expanded]');
   }
 
+  /** Opent de homepage en wacht tot React het contactformulier "overgenomen" heeft (hydratie). */
   async goto() {
     await this.page.goto(paden.home(this.lang));
+    // Het verborgen veld `started` krijgt pas na hydratie een waarde (useEffect). Eerder klikken
+    // op "Send" geeft een gewone browser-POST in plaats van de fetch van de site.
+    await expect(this.contactVeld('started')).not.toHaveValue('');
   }
 
   /** Menulink naar een sectie, bijv. 'come-funziona'. */
@@ -65,6 +81,16 @@ export class HomePage extends BasisPagina {
   /** Het antwoord van een FAQ-item (alles behalve de vraag). */
   faqAntwoord(item: Locator): Locator {
     return item.locator('> :not(summary)').first();
+  }
+
+  /** Veld van het contactformulier op basis van het name-attribuut (name, business, email, phone, message). */
+  contactVeld(name: string): Locator {
+    return this.contactFormulier.locator(`[name="${name}"]`);
+  }
+
+  /** Vult velden van het contactformulier in (alles getypt, dus ook het berichtveld). */
+  async contactVulIn(waarden: Record<string, string>) {
+    for (const [naam, waarde] of Object.entries(waarden)) await this.contactVeld(naam).fill(waarde);
   }
 
   /** Namen van de velden in het contactformulier die nu ongeldig zijn. */

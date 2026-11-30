@@ -15,4 +15,17 @@ export class BasisPagina {
     this.html = page.locator('html');
     this.heading = page.getByRole('heading', { level: 1 });
   }
+
+  /** Is de pagina breder dan het scherm (dus horizontaal scrollbaar)? */
+  async heeftHorizontaleScroll(): Promise<boolean> {
+    return this.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  }
+
+  /** Naam (name-attribuut, anders tagnaam) van het element dat nu de toetsenbordfocus heeft. */
+  async focusNaam(): Promise<string> {
+    return this.page.evaluate(() => {
+      const el = document.activeElement;
+      return el?.getAttribute('name') || el?.tagName.toLowerCase() || '';
+    });
+  }
 }

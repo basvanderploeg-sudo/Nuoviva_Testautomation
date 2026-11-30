@@ -25,6 +25,15 @@ export const GELDIG_MINIMAAL: Record<string, string> = {
   email: 'test@example.com',
 };
 
+/** Geldige invulling van het contactformulier op de homepage ("Or leave us a message"). */
+export const CONTACT_GELDIG: Record<string, string> = {
+  name: 'Mario Rossi',
+  business: 'Trattoria Playwright',
+  email: 'test@example.com',
+  phone: '+39 0583 123456',
+  message: 'Dit is een geautomatiseerde test, geen echt bericht.',
+};
+
 export const ONGELDIGE_EMAILS = [
   'geen-apenstaartje',
   'naam@',

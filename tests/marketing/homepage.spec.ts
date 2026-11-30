@@ -6,8 +6,11 @@
 // ═════════════════════════════════════════════════════════════════════════════
 import { test, expect } from '../../fixtures';
 import { SECTIES } from '../../pages/marketing/HomePage';
-import { TALEN, paden } from '../../utils/paden';
+import { TALEN, paden, type Taal } from '../../utils/paden';
 import { env } from '../../utils/env';
+import { ONGELDIGE_EMAILS, CODE_INVOER, CONTACT_GELDIG, tekstVanLengte } from '../../utils/testdata';
+import { CONTACT_MELDINGEN } from '../../utils/meldingen';
+import { mockFormulierVerzoek, type MockAntwoord } from '../../utils/formulier';
 
 test.describe('Homepage', () => {
   // Voor elke test in dit blok: open de homepage in de taal van het project.
@@ -129,6 +132,175 @@ test.describe('Homepage', () => {
     await page.route('**/contatto.php', (r) => r.abort());
     await homePage.contactVerzendKnop.click();
     expect((await homePage.contactOngeldigeVelden()).sort()).toEqual(['email', 'message', 'name']);
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CONTACTFORMULIER "Or leave us a message": VALIDATIE EN SERVERANTWOORDEN
+  // Elk verzoek naar /contatto.php wordt gemockt (route.fulfill / route.abort,
+  // nooit route.continue): er wordt nooit echt een bericht verstuurd.
+  // ═══════════════════════════════════════════════════════════════════════════
+  test.describe('contactformulier', () => {
+    const CONTACT_POST = '**/contatto.php';
+
+    // Vangnet: zonder eigen mock wordt een verzoek altijd afgebroken. Een mock die een test zelf
+    // later registreert (mockFormulierVerzoek) heeft voorrang: Playwright gebruikt de laatst
+    // geregistreerde route het eerst.
+    test.beforeEach(async ({ page }) => {
+      await page.route(CONTACT_POST, (route) => route.abort());
+    });
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // TEST: Elk veld heeft een naam
+    // Wat:      Loop langs alle zichtbare velden van het contactformulier.
+    // Verwacht: Elk veld heeft een niet-lege toegankelijke naam.
+    // ───────────────────────────────────────────────────────────────────────────
+    test('elk veld heeft een toegankelijke naam', async ({ homePage }) => {
+      const velden = await homePage.contactVelden.all();
+      expect(velden).toHaveLength(5);
+      for (const [i, veld] of velden.entries()) {
+        await expect(veld, `veld ${i + 1}: ${await veld.getAttribute('name')}`).toHaveAccessibleName(/\S/);
+      }
+    });
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // TEST: Ongeldige e-mailadressen
+    // Wat:      Vul een geldig formulier in met een ongeldig e-mailadres (3 van de
+    //           ONGELDIGE_EMAILS) en klik op "Send".
+    // Verwacht: E-mail is ongeldig en er wordt geen verzoek gedaan.
+    // ───────────────────────────────────────────────────────────────────────────
+    test('ongeldige e-mailadressen worden geweigerd', async ({ page, homePage }) => {
+      const verzoeken = await mockFormulierVerzoek(page, CONTACT_POST, { status: 200, body: { ok: true } });
+      await homePage.contactVulIn(CONTACT_GELDIG);
+      for (const email of ONGELDIGE_EMAILS.filter((_, i) => i % 2 === 0)) {
+        await homePage.contactVeld('email').fill(email);
+        await homePage.contactVerzendKnop.click();
+        expect(await homePage.contactOngeldigeVelden(), email).toEqual(['email']);
+      }
+      expect(verzoeken).toEqual([]);
+    });
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // TEST (2×): Alleen spaties in naam of bericht
+    // Wat:      Vul een geldig formulier in, maar met alleen spaties in "name" resp.
+    //           "message", en klik op "Send".
+    // Verwacht: Het formulier wordt niet verstuurd (een veld met alleen spaties
+    //           telt niet als ingevuld).
+    // ───────────────────────────────────────────────────────────────────────────
+    for (const veld of ['name', 'message']) {
+      test(`alleen spaties in "${veld}" wordt geweigerd`, async ({ page, homePage }) => {
+        const verzoeken = await mockFormulierVerzoek(page, CONTACT_POST, { status: 200, body: { ok: true } });
+        await homePage.contactVulIn({ ...CONTACT_GELDIG, [veld]: '     ' });
+        // Eerst de toestand van het formulier (deterministisch, nog vóór het versturen: na een
+        // gelukt verzoek maakt de site het formulier leeg), daarna de melding en de verzoeken.
+        expect(await homePage.contactOngeldigeVelden(), `"${veld}" met alleen spaties telt als ingevuld`).toContain(veld);
+        await homePage.contactVerzendKnop.click();
+        await expect(homePage.contactMelding, 'er mag geen melding verschijnen').toBeHidden();
+        expect(verzoeken, `verzoeken met alleen spaties in ${veld}`).toEqual([]);
+      });
+    }
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // TEST: Maximale lengte
+    // Wat:      Vul elk veld met 20 tekens méér dan toegestaan.
+    // Verwacht: Elk veld heeft een maxlength en bevat er niet meer tekens dan dat.
+    // ───────────────────────────────────────────────────────────────────────────
+    test('maximale lengte wordt gerespecteerd', async ({ homePage }) => {
+      for (const naam of ['name', 'business', 'email', 'phone', 'message']) {
+        const veld = homePage.contactVeld(naam);
+        const max = await veld.evaluate((e: HTMLInputElement) => e.maxLength);
+        expect(max, `${naam} heeft een maxlength`).toBeGreaterThan(0);
+        await veld.fill(tekstVanLengte(max + 20));
+        expect((await veld.inputValue()).length, `${naam} (maxlength ${max})`).toBeLessThanOrEqual(max);
+      }
+    });
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // TEST: Code als invoer
+    // Wat:      Typ scripts, HTML en SQL (CODE_INVOER) in naam, bedrijf en bericht
+    //           en verstuur (gemockt gelukt).
+    // Verwacht: De tekst blijft letterlijk staan, er verschijnt geen dialoog,
+    //           niets wordt uitgevoerd en er komt geen extra HTML in het formulier.
+    // ───────────────────────────────────────────────────────────────────────────
+    test('code als invoer wordt niet uitgevoerd', async ({ page, homePage }) => {
+      await mockFormulierVerzoek(page, CONTACT_POST, { status: 200, body: { ok: true } });
+      let dialoog = false;
+      page.on('dialog', async (d) => { dialoog = true; await d.dismiss(); });
+
+      for (const code of CODE_INVOER) {
+        for (const naam of ['name', 'business', 'message']) {
+          await homePage.contactVeld(naam).fill(code);
+          await expect(homePage.contactVeld(naam)).toHaveValue(code);
+        }
+      }
+      await homePage.contactVeld('email').fill(CONTACT_GELDIG.email);
+      await homePage.contactVerzendKnop.click();
+      await expect(homePage.contactMelding).toBeVisible();
+
+      expect(dialoog, 'er verscheen een JavaScript-dialoog').toBe(false);
+      expect(await page.evaluate(() => (window as any).__xss), 'ingevoerde code is uitgevoerd').toBeUndefined();
+      await expect(homePage.contactFormulier.locator('img[src="x"], svg[onload]')).toHaveCount(0);
+    });
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // TEST: Gelukt (200)
+    // Wat:      Vul het formulier correct in en verstuur; de server antwoordt 200 {ok: true}.
+    // Verwacht: Een succesmelding in de paginataal; er is precies 1 verzoek gedaan.
+    // ───────────────────────────────────────────────────────────────────────────
+    test('antwoord 200 toont een succesmelding in de paginataal', async ({ page, homePage, lang }) => {
+      const verzoeken = await mockFormulierVerzoek(page, CONTACT_POST, { status: 200, body: { ok: true } });
+      await homePage.contactVulIn(CONTACT_GELDIG);
+      await homePage.contactVerzendKnop.click();
+      await expect(homePage.contactMelding).toHaveText(CONTACT_MELDINGEN[lang as Taal].verzonden);
+      await expect(homePage.contactVerzendKnop).toBeEnabled();
+      expect(verzoeken).toHaveLength(1);
+    });
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // TEST (2×): Serverfout en netwerkfout
+    // Wat:      Verstuur een correct formulier; de server antwoordt 500, of de
+    //           verbinding valt weg (abort).
+    // Verwacht: Een foutmelding in de paginataal, de ingevulde velden blijven staan
+    //           en de knop is weer bruikbaar.
+    // ───────────────────────────────────────────────────────────────────────────
+    const FOUTEN: [string, MockAntwoord][] = [
+      ['antwoord 500', { status: 500, body: { ok: false } }],
+      ['netwerkfout', 'netwerkfout'],
+    ];
+    for (const [naam, antwoord] of FOUTEN) {
+      test(`${naam} geeft een foutmelding en behoudt de velden`, async ({ page, homePage, lang }) => {
+        await mockFormulierVerzoek(page, CONTACT_POST, antwoord);
+        await homePage.contactVulIn(CONTACT_GELDIG);
+        await homePage.contactVerzendKnop.click();
+        await expect(homePage.contactMelding).toHaveText(CONTACT_MELDINGEN[lang as Taal].fout);
+        for (const [veld, waarde] of Object.entries(CONTACT_GELDIG)) {
+          await expect(homePage.contactVeld(veld), `${veld} is behouden`).toHaveValue(waarde);
+        }
+        await expect(homePage.contactVerzendKnop).toBeEnabled();
+      });
+    }
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // TEST: Dubbelklik op "Send"
+    // Wat:      Dubbelklik op de knop terwijl het antwoord nog niet binnen is.
+    // Verwacht: Precies 1 verzoek; de knop is uitgeschakeld en toont "Sending…".
+    // ───────────────────────────────────────────────────────────────────────────
+    test('dubbelklik op "Send" stuurt precies één verzoek', async ({ page, homePage, lang }) => {
+      let antwoordNu!: () => void;
+      const traag = new Promise<void>((klaar) => { antwoordNu = klaar; });
+      const verzoeken = await mockFormulierVerzoek(page, CONTACT_POST, { status: 200, body: { ok: true } }, traag);
+      await homePage.contactVulIn(CONTACT_GELDIG);
+
+      try {
+        await homePage.contactVerzendKnop.dblclick();
+        await expect(homePage.contactVerzendKnop).toBeDisabled();
+        await expect(homePage.contactVerzendKnop).toHaveText(CONTACT_MELDINGEN[lang as Taal].bezig);
+      } finally {
+        antwoordNu(); // altijd loslaten, ook als een controle hierboven faalt
+      }
+
+      await expect(homePage.contactMelding).toBeVisible();
+      expect(verzoeken).toHaveLength(1);
+    });
   });
 });
 
